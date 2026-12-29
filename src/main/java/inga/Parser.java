@@ -2,34 +2,42 @@ package inga;
 
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.text.StringUtil;
 import inga.model.*;
 import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles;
 import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment;
 import org.jetbrains.kotlin.config.CompilerConfiguration;
+import org.jetbrains.kotlin.psi.KtPsiFactory;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
-import java.util.List;
 import java.util.stream.Stream;
 
 public class Parser implements AutoCloseable {
-    private final KotlinCoreEnvironment environment;
+    private final KtPsiFactory factory;
     private final Disposable disposable;
 
     public Parser() {
         var configuration = new CompilerConfiguration();
         disposable = Disposer.newDisposable();
-        environment = KotlinCoreEnvironment.createForProduction(disposable, configuration, EnvironmentConfigFiles.JVM_CONFIG_FILES);
+        var environment = KotlinCoreEnvironment.createForProduction(disposable, configuration, EnvironmentConfigFiles.JVM_CONFIG_FILES);
+        factory = new KtPsiFactory(environment.getProject(), false);
     }
 
     public PsiElement parse(Path path) {
-        environment.addKotlinSourceRoots(List.of(path.toFile()));
-        var element = environment.getSourceFiles().stream()
-                .filter(f -> f.getVirtualFilePath().equals(path.toString()))
-                .findFirst()
-                .orElseThrow()
-                .getOriginalElement();
-        return parse(element);
+        try {
+            String text = Files.readString(path);
+            if (text.startsWith("\uFEFF")) {
+                text = text.substring(1);
+            }
+            // Source roots retain old PSI when a path is edited in a running parser.
+            return parse(factory.createFile(path.getFileName().toString(), StringUtil.convertLineSeparators(text)));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     private PsiElement parse(com.intellij.psi.PsiElement element) {
